@@ -2,131 +2,206 @@
 <html lang="en">
 <head>
   <meta charset="utf-8" />
-  <title>Google Forms Solver</title>
+  <title>SiteTuner — Dark Mode &amp; Page Styles</title>
   <style>
-    :root { color-scheme: light dark; --accent: #673ab7; --muted: #777; --border: #ccc; }
-    body { width: 330px; margin: 0; padding: 14px 16px; font: 13px/1.4 system-ui, sans-serif; }
-    h1 { font-size: 15px; margin: 0 0 12px; }
+    :root { color-scheme: light dark; --accent: #673ab7; --tuner: #475569; --muted: #777; --border: #ccc; }
+    *[hidden] { display: none !important; }
+    body { width: 360px; margin: 0 auto; padding: 14px 16px; font: 13px/1.45 system-ui, sans-serif; }
+    h1 { font-size: 15px; margin: 0 0 4px; }
+    h2 { font-size: 13px; margin: 16px 0 6px; }
     label { display: block; margin: 10px 0 4px; font-weight: 600; }
     input, select { width: 100%; box-sizing: border-box; padding: 6px 8px; border: 1px solid var(--border); border-radius: 6px; font: inherit; }
     .row { display: flex; gap: 8px; align-items: end; }
     .row > div { flex: 1; }
     .check { display: flex; align-items: center; gap: 6px; margin-top: 10px; font-weight: 400; }
     .check input { width: auto; }
-    .hint { color: var(--muted); font-size: 11px; margin-top: 3px; }
+    .hint { color: var(--muted); font-size: 11px; margin-top: 4px; }
     .hint a { color: var(--accent); }
     .section[hidden] { display: none; }
     .buttons { display: flex; gap: 8px; margin-top: 14px; }
-    button { flex: 1; padding: 8px; border-radius: 6px; border: 1px solid var(--border); background: transparent; color: inherit; font: inherit; cursor: pointer; }
+    button { padding: 8px 10px; border-radius: 6px; border: 1px solid var(--border); background: transparent; color: inherit; font: inherit; cursor: pointer; }
+    button:disabled { opacity: 0.55; cursor: default; }
     button.small { flex: 0 0 auto; padding: 6px 8px; }
-    button.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+    button.primary { flex: 1; background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+    .buttons button { flex: 1; }
     #status { min-height: 18px; margin-top: 10px; font-size: 12px; color: var(--muted); }
+
+    /* SiteTuner cover UI */
+    .tuner-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+    .tuner-site { max-width: 190px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 3px 9px; border-radius: 999px; background: rgba(100, 116, 139, 0.16); color: inherit; font-size: 11px; font-weight: 600; }
+    .tuner-tag { color: var(--muted); margin: 4px 0 12px; font-size: 12px; }
+    .tuner-group { margin-top: 12px; }
+    .tuner-label { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 5px; font-weight: 600; }
+    .tuner-label span { color: var(--muted); font-weight: 400; font-size: 11px; }
+    .seg { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+    .seg button { padding: 7px 4px; font-size: 12px; }
+    .seg button.on { background: var(--tuner); border-color: var(--tuner); color: #fff; font-weight: 600; }
+    input[type="range"] { width: 100%; padding: 0; border: none; accent-color: var(--tuner); }
+    .tuner-reset { width: 100%; margin-top: 14px; }
+    #tunerStatus { min-height: 16px; margin-top: 10px; font-size: 12px; color: var(--muted); }
+    .tuner-notice { padding: 10px 12px; border: 1px dashed var(--border); border-radius: 8px; font-size: 12px; color: var(--muted); }
   </style>
 </head>
 <body>
-  <h1>✨ Google Forms Solver</h1>
-
-  <label for="provider">AI provider</label>
-  <select id="provider">
-    <option value="compat">Groq (free tier) / OpenRouter / other</option>
-    <option value="gemini">Google Gemini (free tier)</option>
-    <option value="claude">Anthropic Claude (paid)</option>
-  </select>
-
-  <div class="section" data-provider="gemini">
-    <label for="geminiKey">Gemini API key</label>
-    <input id="geminiKey" type="password" placeholder="AIza…" autocomplete="off" />
-    <div class="hint">Free, no card needed: <a href="https://aistudio.google.com/apikey" target="_blank">aistudio.google.com/apikey</a></div>
-    <div class="row">
-      <div>
-        <label for="geminiModel">Model</label>
-        <input id="geminiModel" list="geminiModels" placeholder="gemini-flash-latest" />
-        <datalist id="geminiModels">
-          <option value="gemini-flash-latest">Flash – smarter</option>
-          <option value="gemini-flash-lite-latest">Flash-Lite – more free requests</option>
-        </datalist>
-      </div>
-      <button id="loadModels" class="small" type="button">Load models</button>
+  <div id="tunerApp" hidden>
+    <div class="tuner-head">
+      <h1>SiteTuner</h1>
+      <span id="tunerSite" class="tuner-site">—</span>
     </div>
-    <label class="check"><input id="geminiAutoFallback" type="checkbox" /> Switch to Flash-Lite when the free limit is hit</label>
+    <p class="tuner-tag">Dark mode and reading styles for this website.</p>
+
+    <div id="tunerNotice" class="tuner-notice" hidden>Open SiteTuner from the toolbar on a regular website to tune its styles.</div>
+
+    <div id="tunerControls">
+      <div class="tuner-group">
+        <div class="tuner-label">Theme</div>
+        <div class="seg" id="tunerTheme">
+          <button type="button" data-theme="off">Off</button>
+          <button type="button" data-theme="dark">Dark</button>
+          <button type="button" data-theme="sepia">Sepia</button>
+          <button type="button" data-theme="contrast">Contrast</button>
+        </div>
+      </div>
+
+      <div class="tuner-group">
+        <div class="tuner-label">Font size <span id="tunerFontVal">100%</span></div>
+        <input id="tunerFont" type="range" min="80" max="140" step="5" value="100" />
+      </div>
+
+      <div class="tuner-group">
+        <div class="tuner-label">Content width</div>
+        <select id="tunerWidth">
+          <option value="default">Default</option>
+          <option value="wide">Wide</option>
+          <option value="narrow">Narrow</option>
+        </select>
+      </div>
+
+      <label class="check"><input id="tunerHideImages" type="checkbox" /> Hide images</label>
+      <button id="tunerReset" class="tuner-reset" type="button">Reset this site</button>
+    </div>
+
+    <div id="tunerStatus"></div>
   </div>
 
-  <div class="section" data-provider="compat">
-    <label for="compatBaseUrl">API base URL</label>
-    <select id="compatPreset">
-      <option value="https://api.groq.com/openai/v1">Groq</option>
-      <option value="https://openrouter.ai/api/v1">OpenRouter</option>
-      <option value="custom">Custom…</option>
+  <div id="solverApp" hidden>
+    <h1>✨ Google Forms Solver</h1>
+    <p class="hint">Settings · hotkeys: <b>Alt+Shift+S</b> solve on a form page, <b>Alt+Shift+H</b> show/hide status cards, <b>Alt+Shift+L</b> switch layer.</p>
+
+    <label for="provider">AI provider</label>
+    <select id="provider">
+      <option value="compat">Groq (free tier) / OpenRouter / other</option>
+      <option value="gemini">Google Gemini (free tier)</option>
+      <option value="deepseek">DeepSeek (paid, cheap)</option>
+      <option value="claude">Anthropic Claude (paid)</option>
     </select>
-    <input id="compatBaseUrl" style="margin-top:6px" placeholder="https://…/v1" />
-    <label for="compatKey">API key</label>
-    <input id="compatKey" type="password" autocomplete="off" />
-    <div class="hint">Free Groq key: <a href="https://console.groq.com/keys" target="_blank">console.groq.com/keys</a> · OpenRouter: <a href="https://openrouter.ai/keys" target="_blank">openrouter.ai/keys</a></div>
-    <div class="row">
-      <div>
-        <label for="compatModel">Model</label>
-        <input id="compatModel" list="compatModels" placeholder="openai/gpt-oss-120b" />
-        <datalist id="compatModels">
-          <option value="openai/gpt-oss-120b"></option>
-          <option value="openai/gpt-oss-20b"></option>
-        </datalist>
-      </div>
-      <button id="loadCompatModels" class="small" type="button">Load models</button>
+
+    <div class="section" data-provider="deepseek">
+      <label for="deepseekKey">DeepSeek API key</label>
+      <input id="deepseekKey" type="password" placeholder="sk-…" autocomplete="off" />
+      <div class="hint">From <a href="https://platform.deepseek.com/api_keys" target="_blank">platform.deepseek.com/api_keys</a> (needs a small top-up)</div>
+      <label for="deepseekModel">Model</label>
+      <select id="deepseekModel">
+        <option value="deepseek-chat">DeepSeek Chat – fast</option>
+        <option value="deepseek-reasoner">DeepSeek Reasoner – thinks first, slower</option>
+      </select>
+      <div class="hint">Images are not sent with this provider.</div>
     </div>
-    <label for="compatFallbackModel">Backup model (used when the limit is hit)</label>
-    <input id="compatFallbackModel" list="compatFallbackModels" placeholder="openai/gpt-oss-20b" />
-    <datalist id="compatFallbackModels">
-      <option value="openai/gpt-oss-20b"></option>
-    </datalist>
-    <div class="hint">Images are not sent with this provider.</div>
-  </div>
 
-  <div class="section" data-provider="claude">
-    <label for="anthropicKey">Anthropic API key</label>
-    <input id="anthropicKey" type="password" placeholder="sk-ant-…" autocomplete="off" />
-    <div class="hint">Paid, from <a href="https://console.anthropic.com" target="_blank">console.anthropic.com</a></div>
-    <div class="row">
-      <div>
-        <label for="claudeModel">Model</label>
-        <select id="claudeModel">
-          <option value="claude-opus-5-5">Claude Opus 5.5</option>
-          <option value="claude-sonnet-5-5">Claude Sonnet 5.5</option>
-          <option value="claude-haiku-5-5">Claude Haiku 5.5</option>
-          <option value="claude-fable-5-2">Claude Fable 5.2</option>
-        </select>
+    <div class="section" data-provider="gemini">
+      <label for="geminiKey">Gemini API key</label>
+      <input id="geminiKey" type="password" placeholder="AIza…" autocomplete="off" />
+      <div class="hint">Free, no card needed: <a href="https://aistudio.google.com/apikey" target="_blank">aistudio.google.com/apikey</a></div>
+      <div class="row">
+        <div>
+          <label for="geminiModel">Model</label>
+          <input id="geminiModel" list="geminiModels" placeholder="gemini-flash-latest" />
+          <datalist id="geminiModels">
+            <option value="gemini-flash-latest">Flash – smarter</option>
+            <option value="gemini-flash-lite-latest">Flash-Lite – more free requests</option>
+          </datalist>
+        </div>
+        <button id="loadModels" class="small" type="button">Load models</button>
       </div>
-      <div>
-        <label for="effort">Effort</label>
-        <select id="effort">
-          <option value="low">Low</option>
-          <option value="medium">Medium</option>
-          <option value="high">High</option>
-          <option value="xhigh">Extra high</option>
-          <option value="max">Max</option>
-        </select>
+      <label class="check"><input id="geminiAutoFallback" type="checkbox" /> Switch to Flash-Lite when the free limit is hit</label>
+    </div>
+
+    <div class="section" data-provider="compat">
+      <label for="compatBaseUrl">API base URL</label>
+      <select id="compatPreset">
+        <option value="https://api.groq.com/openai/v1">Groq</option>
+        <option value="https://openrouter.ai/api/v1">OpenRouter</option>
+        <option value="custom">Custom…</option>
+      </select>
+      <input id="compatBaseUrl" style="margin-top:6px" placeholder="https://…/v1" />
+      <label for="compatKey">API key</label>
+      <input id="compatKey" type="password" autocomplete="off" />
+      <div class="hint">Free Groq key: <a href="https://console.groq.com/keys" target="_blank">console.groq.com/keys</a> · OpenRouter: <a href="https://openrouter.ai/keys" target="_blank">openrouter.ai/keys</a></div>
+      <div class="row">
+        <div>
+          <label for="compatModel">Model</label>
+          <input id="compatModel" list="compatModels" placeholder="openai/gpt-oss-120b" />
+          <datalist id="compatModels">
+            <option value="openai/gpt-oss-120b"></option>
+            <option value="openai/gpt-oss-20b"></option>
+          </datalist>
+        </div>
+        <button id="loadCompatModels" class="small" type="button">Load models</button>
+      </div>
+      <label for="compatFallbackModel">Backup model (used when the limit is hit)</label>
+      <input id="compatFallbackModel" list="compatFallbackModels" placeholder="openai/gpt-oss-20b" />
+      <datalist id="compatFallbackModels">
+        <option value="openai/gpt-oss-20b"></option>
+      </datalist>
+      <div class="hint">Images are not sent with this provider.</div>
+    </div>
+
+    <div class="section" data-provider="claude">
+      <label for="anthropicKey">Anthropic API key</label>
+      <input id="anthropicKey" type="password" placeholder="sk-ant-…" autocomplete="off" />
+      <div class="hint">Paid, from <a href="https://console.anthropic.com" target="_blank">console.anthropic.com</a></div>
+      <div class="row">
+        <div>
+          <label for="claudeModel">Model</label>
+          <select id="claudeModel">
+            <option value="claude-opus-5-5">Claude Opus 5.5</option>
+            <option value="claude-sonnet-5-5">Claude Sonnet 5.5</option>
+            <option value="claude-haiku-5-5">Claude Haiku 5.5</option>
+            <option value="claude-fable-5-2">Claude Fable 5.2</option>
+          </select>
+        </div>
+        <div>
+          <label for="effort">Effort</label>
+          <select id="effort">
+            <option value="low">Low</option>
+            <option value="medium">Medium</option>
+            <option value="high">High</option>
+            <option value="xhigh">Extra high</option>
+            <option value="max">Max</option>
+          </select>
+        </div>
       </div>
     </div>
+
+    <label for="mode">Mode</label>
+    <select id="mode">
+      <option value="fill">Answer automatically</option>
+      <option value="highlight">Only highlight suggestions</option>
+    </select>
+    <div class="hint">The form is never submitted automatically. Keys are stored only in this browser.</div>
+
+    <label class="check"><input id="showLog" type="checkbox" /> Show status cards at the end of the form</label>
+    <label class="check"><input id="showNotes" type="checkbox" /> Show answer notes under questions</label>
+    <label class="check"><input id="showToasts" type="checkbox" /> Show status messages on the page</label>
+    <label class="check"><input id="includeImages" type="checkbox" /> Send question images</label>
+    <div class="hint">Hotkeys: <b>Alt+Shift+S</b> (⌥⇧S on Mac) to solve, <b>Alt+Shift+H</b> to show or hide status cards on a form page in the solver layer. Change them at chrome://extensions/shortcuts. Last run status is shown below.</div>
+
+    <div class="buttons">
+      <button id="clear" type="button">Clear marks</button>
+      <button id="solve" class="primary" type="button">Solve this page</button>
+    </div>
+    <div id="status"></div>
   </div>
-
-  <label for="mode">Mode</label>
-  <select id="mode">
-    <option value="fill">Answer automatically</option>
-    <option value="highlight">Only highlight suggestions</option>
-  </select>
-  <div class="hint">The form is never submitted automatically. Keys are stored only in this browser.</div>
-
-  <label class="check"><input id="showLog" type="checkbox" /> Show status cards at the end of the form</label>
-  <label class="check"><input id="showNotes" type="checkbox" /> Show answer notes under questions</label>
-  <label class="check"><input id="showButton" type="checkbox" /> Show “Solve” button on the page</label>
-  <label class="check"><input id="showToasts" type="checkbox" /> Show status messages on the page</label>
-  <label class="check"><input id="includeImages" type="checkbox" /> Send question images</label>
-  <div class="hint">Hotkey: <b>Alt+Shift+S</b> (⌥⇧S on Mac) on a form page. Change it at chrome://extensions/shortcuts. Progress shows on the extension icon: … working, ✓ done, ! error.</div>
-
-  <div class="buttons">
-    <button id="clear" type="button">Clear marks</button>
-    <button id="solve" class="primary" type="button">Solve this page</button>
-  </div>
-  <div id="status"></div>
 
   <script src="popup.js"></script>
 </body>

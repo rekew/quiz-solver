@@ -7,6 +7,17 @@ import path from "node:path";
 import os from "node:os";
 
 const EXT = process.argv[2];
+// Test-only copy: give the harness the host access + auto-injected content script that a real
+// user grants through activeTab (action popup / keyboard command). The shipped manifest has neither.
+const TEST_EXT = fs.mkdtempSync(path.join(os.tmpdir(), "gfs-ext-"));
+fs.cpSync(EXT, TEST_EXT, { recursive: true });
+{
+  const mfPath = path.join(TEST_EXT, "manifest.json");
+  const mf = JSON.parse(fs.readFileSync(mfPath, "utf8"));
+  mf.host_permissions = ["https://docs.google.com/forms/*"];
+  mf.content_scripts = [{ matches: ["https://docs.google.com/forms/*"], js: ["content.js"], css: ["content.css"], run_at: "document_idle" }];
+  fs.writeFileSync(mfPath, JSON.stringify(mf, null, 2));
+}
 const results = [];
 const check = (name, ok, extra = "") => {
   results.push(ok);
@@ -24,6 +35,8 @@ const ALL_ANSWERS = [
   { id: 2, choices: ["2", "3"], text: "", grid: [], confidence: "high", explanation: "Primes." },
   { id: 3, choices: [], text: "Water", grid: [], confidence: "high", explanation: "H2O." },
   { id: 4, choices: ["Mars"], text: "", grid: [], confidence: "high", explanation: "Red planet." },
+  // Models may use U+2011 non-breaking hyphen; the form option uses ASCII "-".
+  { id: 5, choices: ["go\u2011live"], text: "", grid: [], confidence: "high", explanation: "Go-live." },
 ];
 
 const server = http.createServer((req, res) => {
@@ -66,6 +79,8 @@ const html = `<!doctype html><html><head><title>Test quiz</title>
  <div role="listitem"><div><div><div role="heading">What is H2O?</div></div></div><input type="text" id="t1"></div>
  <div role="listitem"><div><div><div role="heading">Red planet?</div></div></div>
    <div role="radiogroup">${["Venus", "Mars"].map((v) => opt("radio", v)).join("")}</div></div>
+ <div role="listitem"><div><div><div role="heading">Deployment stage?</div></div></div>
+   <div role="radiogroup">${["pilot", "go-live"].map((v) => opt("radio", v)).join("")}</div></div>
 </div></form>
 <script>
 document.addEventListener("click", (e) => {
@@ -82,7 +97,7 @@ const userDir = fs.mkdtempSync(path.join(os.tmpdir(), "gfs-"));
 const ctx = await chromium.launchPersistentContext(userDir, {
   channel: "chromium", executablePath: process.env.CHROMIUM_PATH || undefined,
   headless: true,
-  args: [`--disable-extensions-except=${EXT}`, `--load-extension=${EXT}`],
+  args: [`--disable-extensions-except=${TEST_EXT}`, `--load-extension=${TEST_EXT}`],
 });
 await ctx.route("https://docs.google.com/forms/**", (route) =>
   route.fulfill({ status: 200, contentType: "text/html", body: html }),
@@ -95,6 +110,7 @@ await sw.evaluate(
   (base) =>
     chrome.storage.local.set({
       provider: "compat",
+      layerMode: "solver",
       compatKey: "test",
       compatBaseUrl: base,
       compatModel: "fake",
@@ -163,7 +179,8 @@ let ok = await waitAnswered(page);
 ok = (await waitDone(page)) && ok;
 await page.waitForTimeout(200);
 let s = await state(page);
-check("hotkey (page focused) answers the form", ok && s.checked.join() === "Paris,2,3,Mars", s.checked.join());
+check("hotkey (page focused) answers the form", ok && s.checked.join() === "Paris,2,3,Mars,go-live", s.checked.join());
+check("non-breaking hyphen in an answer matches the ASCII hyphen option", s.checked.includes("go-live"), s.checked.join());
 check("page did not scroll while filling", s.scrollY === 300, `scrollY=${s.scrollY}`);
 check("no Solve button on page", !s.fabVisible);
 check("no status message / notes / outlines on page", !s.toastShown && s.notes === 0 && s.outlines === 0);
@@ -171,7 +188,7 @@ check("no status message / notes / outlines on page", !s.toastShown && s.notes =
 const firstRequests = requests.slice(reqBeforeFirst);
 check("missing answers are requested again (only the missing id)",
   apiCalls - callsBeforeFirst === 2 &&
-  JSON.stringify(firstRequests[0]) === "[1,2,3,4]" &&
+  JSON.stringify(firstRequests[0]) === "[1,2,3,4,5]" &&
   JSON.stringify(firstRequests[1]) === "[4]",
   JSON.stringify(firstRequests));
 
@@ -191,6 +208,58 @@ check("status cards show no provider, model, time or counts",
   !/Groq|Gemini|Claude|Which model|Which provider|How long|How many|How was|fake|solver|confidence|activity/i.test(logText),
   logText.replace(/\n/g, " | "));
 
+// 1c. Alt+Shift+H hides/shows the status cards without deleting or re-solving them
+const logBefore = await page.evaluate(() => {
+  const log = document.querySelector(".q-log");
+  return {
+    html: log?.innerHTML,
+    cards: log?.querySelectorAll(":scope > .q-card").length || 0,
+  };
+});
+const callsBeforeLogToggle = apiCalls;
+await page.keyboard.press("Alt+Shift+KeyH");
+await page
+  .waitForFunction(() => document.querySelector(".q-log")?.classList.contains("q-log-hidden"), null, { timeout: 4000 })
+  .catch(() => {});
+const hiddenLog = await page.evaluate(() => {
+  const log = document.querySelector(".q-log");
+  return {
+    exists: !!log,
+    hidden: !!log?.classList.contains("q-log-hidden"),
+    display: log ? getComputedStyle(log).display : null,
+    cards: log?.querySelectorAll(":scope > .q-card").length || 0,
+    html: log?.innerHTML,
+  };
+});
+check("Alt+Shift+H hides the status cards without removing them",
+  hiddenLog.exists && hiddenLog.hidden && hiddenLog.display === "none" &&
+  hiddenLog.cards === 2 && hiddenLog.html === logBefore.html,
+  JSON.stringify({ exists: hiddenLog.exists, hidden: hiddenLog.hidden, display: hiddenLog.display, cards: hiddenLog.cards }));
+check("hiding status cards makes no API call", apiCalls === callsBeforeLogToggle, `calls=${apiCalls - callsBeforeLogToggle}`);
+
+await page.waitForTimeout(500); // background debounce window
+await page.keyboard.press("Alt+Shift+KeyH");
+await page
+  .waitForFunction(() => {
+    const log = document.querySelector(".q-log");
+    return !!log && !log.classList.contains("q-log-hidden");
+  }, null, { timeout: 4000 })
+  .catch(() => {});
+const shownLog = await page.evaluate(() => {
+  const log = document.querySelector(".q-log");
+  return {
+    exists: !!log,
+    hidden: !!log?.classList.contains("q-log-hidden"),
+    display: log ? getComputedStyle(log).display : null,
+    cards: log?.querySelectorAll(":scope > .q-card").length || 0,
+    html: log?.innerHTML,
+  };
+});
+check("Alt+Shift+H shows the same status cards again without re-solving",
+  shownLog.exists && !shownLog.hidden && shownLog.display !== "none" &&
+  shownLog.cards === 2 && shownLog.html === logBefore.html && apiCalls === callsBeforeLogToggle,
+  JSON.stringify({ exists: shownLog.exists, hidden: shownLog.hidden, display: shownLog.display, cards: shownLog.cards }));
+
 // 2. Hotkey while typing in a text field
 await reset(page);
 const callsBeforeSecond = apiCalls;
@@ -200,7 +269,7 @@ ok = await waitAnswered(page);
 ok = (await waitDone(page)) && ok;
 await page.waitForTimeout(300);
 s = await state(page);
-check("hotkey while a text field is focused", ok && s.checked.length === 4, s.checked.join());
+check("hotkey while a text field is focused", ok && s.checked.length === 5, s.checked.join());
 check("all answers present in one request when nothing is missing", apiCalls - callsBeforeSecond === 1, `calls=${apiCalls - callsBeforeSecond}`);
 check("re-solving keeps a single status block without duplicates",
   (await page.evaluate(() => document.querySelectorAll(".q-log").length)) === 1 &&
@@ -223,12 +292,9 @@ check("double press runs a single solve", ok && apiCalls - before === 1, `api ca
 cards = await readCards(page);
 check("second press does not add extra cards", cards.length === 2, JSON.stringify(cards.map((c) => c.title)));
 
-// 4. Badge on the extension icon shows the result
-const badge = await sw.evaluate(async () => {
-  const [tab] = await chrome.tabs.query({ url: "https://docs.google.com/forms/*" });
-  return chrome.action.getBadgeText({ tabId: tab.id });
-});
-check("status shown on extension icon", badge === "✓", `badge="${badge}"`);
+// 4. Last run status is stored for the settings page
+const lastStatus = await sw.evaluate(async () => (await chrome.storage.local.get("lastStatus")).lastStatus);
+check("last run status is saved", /Answered 5 of 5/.test(lastStatus?.text || ""), `text="${lastStatus?.text}"`);
 
 // 5. Tab whose content script is missing (e.g. opened before the extension was reloaded):
 //    starting from the popup / Chrome shortcut injects it and solves.
@@ -274,10 +340,10 @@ check("permanently missing answer is retried, then reported as No",
   /1 question was left unanswered/.test(cards[1].feedback),
   JSON.stringify(cards));
 check("retries ask only for the unanswered id",
-  JSON.stringify(requests.slice(reqBeforeMissing)) === "[[1,2,3,4],[2],[2]]",
+  JSON.stringify(requests.slice(reqBeforeMissing)) === "[[1,2,3,4,5],[2],[2]]",
   JSON.stringify(requests.slice(reqBeforeMissing)));
 check("unanswered question is left blank in the form",
-  await page.evaluate(() => [...document.querySelectorAll('[aria-checked="true"]')].map((e) => e.dataset.value).join() === "Paris,Mars"));
+  await page.evaluate(() => [...document.querySelectorAll('[aria-checked="true"]')].map((e) => e.dataset.value).join() === "Paris,Mars,go-live"));
 alwaysOmit.clear();
 
 console.log(`\n${results.filter(Boolean).length}/${results.length} passed`);

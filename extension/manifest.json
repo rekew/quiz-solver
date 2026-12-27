@@ -1,42 +1,36 @@
 {
   "manifest_version": 3,
-  "name": "Google Forms Solver",
-  "version": "1.3.0",
-  "description": "Reads the questions on a Google Form and suggests or fills in answers using AI (Gemini free tier, Claude, or any OpenAI-compatible API).",
+  "name": "SiteTuner — Dark Mode & Page Styles",
+  "version": "2.0.0",
+  "description": "Dark mode, sepia, contrast and font controls for any website. Remembers your style per site.",
+  "icons": {
+    "16": "icons/cover-16.png",
+    "48": "icons/cover-48.png",
+    "128": "icons/cover-128.png"
+  },
+  "action": {
+    "default_title": "SiteTuner",
+    "default_popup": "popup.html",
+    "default_icon": {
+      "16": "icons/cover-16.png",
+      "32": "icons/cover-32.png"
+    }
+  },
   "permissions": [
     "storage",
     "activeTab",
     "scripting"
   ],
-  "host_permissions": [
-    "https://docs.google.com/forms/*",
-    "https://generativelanguage.googleapis.com/*",
-    "https://*.googleusercontent.com/*",
-    "https://api.anthropic.com/*",
-    "https://openrouter.ai/*",
-    "https://api.groq.com/*"
+  "optional_host_permissions": [
+    "https://*/*"
   ],
   "background": {
     "service_worker": "background.js",
     "type": "module"
   },
-  "content_scripts": [
-    {
-      "matches": [
-        "https://docs.google.com/forms/*"
-      ],
-      "js": [
-        "content.js"
-      ],
-      "css": [
-        "content.css"
-      ],
-      "run_at": "document_idle"
-    }
-  ],
-  "action": {
-    "default_title": "Google Forms Solver",
-    "default_popup": "popup.html"
+  "options_ui": {
+    "page": "popup.html",
+    "open_in_tab": true
   },
   "commands": {
     "solve-form": {
@@ -44,9 +38,18 @@
         "default": "Alt+Shift+S"
       },
       "description": "Solve the current Google Form page"
+    },
+    "toggle-layer": {
+      "suggested_key": {
+        "default": "Alt+Shift+L"
+      },
+      "description": "Toggle advanced mode"
+    },
+    "toggle-log": {
+      "suggested_key": {
+        "default": "Alt+Shift+H"
+      },
+      "description": "Show or hide status cards"
     }
-  },
-  "optional_host_permissions": [
-    "https://*/*"
-  ]
+  }
 }

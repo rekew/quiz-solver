@@ -5,6 +5,7 @@
 //   compat  – Groq (default, free tier) or any OpenAI-compatible API (OpenRouter, …)
 //   gemini  – Google Gemini API (has a free tier, key from aistudio.google.com)
 //   claude  – Anthropic Claude API (paid)
+//   deepseek – DeepSeek API (paid, cheap; key from platform.deepseek.com)
 import Anthropic from "@anthropic-ai/sdk";
 import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
 import * as z from "zod/v4";
@@ -13,7 +14,6 @@ export const DEFAULT_SETTINGS = {
   provider: "compat",
   mode: "fill", // "fill" = select/type answers automatically, "highlight" = only show suggestions
   showNotes: false, // show the small answer/explanation note under each question
-  showButton: false, // floating "Solve" button on the page
   showLog: true, // activity rendered as extra answered questions after the last question
   showToasts: false, // on-page status messages (status is always shown on the extension icon)
   includeImages: true,
@@ -30,7 +30,12 @@ export const DEFAULT_SETTINGS = {
   compatBaseUrl: "https://api.groq.com/openai/v1",
   compatModel: "openai/gpt-oss-120b",
   compatFallbackModel: "openai/gpt-oss-20b", // used on 429; Groq limits are per model
+
+  deepseekKey: "",
+  deepseekModel: "deepseek-chat", // or "deepseek-reasoner" (thinking mode, slower)
 };
+
+const DEEPSEEK_BASE_URL = "https://api.deepseek.com";
 
 const GEMINI_FALLBACK_MODEL = "gemini-flash-lite-latest";
 const CLAUDE_FALLBACK_MODELS = new Set(["claude-fable-5-2", "claude-opus-5-5", "claude-sonnet-5-5"]);
@@ -262,21 +267,29 @@ async function solveClaude(settings, parts, progress) {
 
 // ---------- OpenAI-compatible (OpenRouter, Groq, …) ----------
 
-async function callCompat(settings, userText, model) {
-  const base = settings.compatBaseUrl.replace(/\/+$/, "");
-  const isGroq = /api\.groq\.com/.test(base);
+function jsonModeOptions(base, model) {
+  // Groq supports JSON mode; other providers may not, so only send it where known to work.
+  // Long forms (25+ questions) need room for all answers plus reasoning tokens.
+  if (/api\.groq\.com/.test(base)) return { response_format: { type: "json_object" }, max_completion_tokens: 16384 };
+  if (base === DEEPSEEK_BASE_URL) {
+    // deepseek-chat defaults to 4K output tokens (max 8K); the reasoner's default (32K) is plenty.
+    return /reasoner/.test(model) ? {} : { response_format: { type: "json_object" }, max_tokens: 8192 };
+  }
+  return {};
+}
+
+async function callCompat({ baseUrl, key }, userText, model) {
+  const base = baseUrl.replace(/\/+$/, "");
   const res = await fetch(`${base}/chat/completions`, {
     method: "POST",
-    headers: { "Content-Type": "application/json", Authorization: `Bearer ${settings.compatKey}` },
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${key}` },
     body: JSON.stringify({
       model,
       messages: [
         { role: "system", content: `${SYSTEM_PROMPT}\n\n${JSON_SHAPE}` },
         { role: "user", content: userText },
       ],
-      // Groq supports JSON mode; other providers may not, so only send it there.
-      // Long forms (25+ questions) need room for all answers plus reasoning tokens.
-      ...(isGroq ? { response_format: { type: "json_object" }, max_completion_tokens: 16384 } : {}),
+      ...jsonModeOptions(base, model),
     }),
   });
   const data = await res.json().catch(() => ({}));
@@ -295,17 +308,28 @@ async function callCompat(settings, userText, model) {
 
 async function solveCompat(settings, parts, progress) {
   if (!settings.compatKey) throw new Error("No API key set. Get a free Groq key at console.groq.com/keys.");
-  if (!settings.compatModel) throw new Error("Set a model name in the popup (click “Load models”).");
-  const userText = parts.filter((p) => p.type === "text").map((p) => p.text).join("\n\n");
+  if (!settings.compatModel) throw new Error("Set a model name in settings (click “Load models”).");
+  const userText = textOnly(parts);
+  const endpoint = { baseUrl: settings.compatBaseUrl, key: settings.compatKey };
   try {
-    return await callCompat(settings, userText, settings.compatModel);
+    return await callCompat(endpoint, userText, settings.compatModel);
   } catch (err) {
     const fb = settings.compatFallbackModel;
     if (err.status !== 429 || !fb || fb === settings.compatModel) throw err;
     progress(`${settings.compatModel} hit its rate limit — retrying with ${fb}…`, "warn");
-    const result = await callCompat(settings, userText, fb);
+    const result = await callCompat(endpoint, userText, fb);
     return { ...result, note: `${settings.compatModel} hit its limit; used ${fb}.` };
   }
+}
+
+const textOnly = (parts) => parts.filter((p) => p.type === "text").map((p) => p.text).join("\n\n");
+
+// ---------- DeepSeek (OpenAI-compatible, text only) ----------
+
+async function solveDeepSeek(settings, parts) {
+  if (!settings.deepseekKey) throw new Error("No DeepSeek API key set. Get one at platform.deepseek.com/api_keys.");
+  const model = settings.deepseekModel || DEFAULT_SETTINGS.deepseekModel;
+  return callCompat({ baseUrl: DEEPSEEK_BASE_URL, key: settings.deepseekKey }, textOnly(parts), model);
 }
 
 // ---------- Entry ----------
@@ -318,6 +342,7 @@ async function solve({ form, questions }, progress = () => {}) {
     const parts = buildParts(form, subset, settings.includeImages);
     if (settings.provider === "claude") return solveClaude(settings, parts, progress);
     if (settings.provider === "compat") return solveCompat(settings, parts, progress);
+    if (settings.provider === "deepseek") return solveDeepSeek(settings, parts);
     return solveGemini(settings, parts, progress);
   };
 
@@ -347,43 +372,80 @@ async function solve({ form, questions }, progress = () => {}) {
 }
 
 function friendlyError(err) {
-  if (err instanceof Anthropic.AuthenticationError) return "Invalid Anthropic API key. Check it in the extension popup.";
+  if (err instanceof Anthropic.AuthenticationError) return "Invalid Anthropic API key. Check it in extension settings.";
   if (err instanceof Anthropic.PermissionDeniedError) return "This API key does not have access to the selected model.";
-  if (err instanceof Anthropic.NotFoundError) return "Model not found. Pick another model in the popup.";
+  if (err instanceof Anthropic.NotFoundError) return "Model not found. Pick another model in settings.";
   if (err instanceof Anthropic.RateLimitError) return "Rate limited by the Anthropic API. Wait a moment and try again.";
   if (err instanceof Anthropic.APIConnectionError) return "Could not reach the Anthropic API. Check your connection.";
   if (err instanceof Anthropic.APIError) return `Anthropic API error (${err.status ?? "?"}): ${err.message}`;
   if (err instanceof ProviderError) {
-    if (err.status === 429) return "Free limit reached for now. Wait a minute, or pick another model in the popup.";
-    if (err.status === 400 && /api key/i.test(err.message)) return "Invalid API key. Check it in the extension popup.";
-    if (err.status === 401 || err.status === 403) return "Invalid API key or no access. Check it in the popup.";
-    if (err.status === 404) return "Model not found. Click “Load models” in the popup and pick one.";
+    if (err.status === 402) return "DeepSeek account balance is empty. Top up at platform.deepseek.com.";
+    if (err.status === 429) return "Free limit reached for now. Wait a minute, or pick another model in settings.";
+    if (err.status === 400 && /api key/i.test(err.message)) return "Invalid API key. Check it in extension settings.";
+    if (err.status === 401 || err.status === 403) return "Invalid API key or no access. Check it in settings.";
+    if (err.status === 404) return "Model not found. Click “Load models” in settings and pick one.";
     return err.message;
   }
   return err?.message || String(err);
 }
 
-// ---------- Status badge ----------
+// ---------- Layer mode ----------
 
-const BADGE = {
-  working: { text: "…", color: "#5f6368" },
-  ok: { text: "✓", color: "#1e7d32" },
-  error: { text: "!", color: "#b3261e" },
-};
+const LAYER = { COVER: "cover", SOLVER: "solver" };
 
-function setStatus(tabId, kind, text) {
-  const b = BADGE[kind];
-  if (tabId != null && b) {
-    chrome.action.setBadgeText({ tabId, text: b.text }).catch(() => {});
-    chrome.action.setBadgeBackgroundColor({ tabId, color: b.color }).catch(() => {});
-    chrome.action.setTitle({ tabId, title: `Google Forms Solver – ${text}` }).catch(() => {});
-  }
+async function getLayerMode() {
+  const { layerMode } = await chrome.storage.local.get({ layerMode: LAYER.COVER });
+  return layerMode === LAYER.SOLVER ? LAYER.SOLVER : LAYER.COVER;
+}
+
+let lastToggleAt = 0;
+async function toggleLayer() {
+  const now = Date.now();
+  // The popup key fallback and the chrome.commands listener can both fire for one press.
+  if (now - lastToggleAt < 450) return getLayerMode();
+  lastToggleAt = now;
+  const next = (await getLayerMode()) === LAYER.SOLVER ? LAYER.COVER : LAYER.SOLVER;
+  // Only the extension UI reacts (popup/options listen to storage). No tab is touched.
+  await chrome.storage.local.set({ layerMode: next });
+  return next;
+}
+
+let lastLogToggleAt = 0;
+async function toggleLog(tab) {
+  const now = Date.now();
+  // The in-page key fallback and the chrome.commands listener can both fire for one press.
+  if (now - lastLogToggleAt < 450) return null;
+  lastLogToggleAt = now;
+  if ((await getLayerMode()) !== LAYER.SOLVER) return null;
+  const target = tab ?? (await chrome.tabs.query({ active: true, lastFocusedWindow: true }))[0];
+  if (!target?.url?.startsWith("https://docs.google.com/forms/")) return null;
+  const { showLog } = await chrome.storage.local.get({ showLog: true });
+  const next = !showLog;
+  await chrome.storage.local.set({ showLog: next });
+  return next;
+}
+
+// ---------- Status ----------
+
+function setStatus(_tabId, kind, text) {
   chrome.storage.local.set({ lastStatus: { kind, text, at: Date.now() } });
 }
 
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+  if (msg?.type === "TOGGLE_LAYER") {
+    toggleLayer().then((mode) => sendResponse({ ok: true, mode }));
+    return true;
+  }
+  if (msg?.type === "TOGGLE_LOG") {
+    toggleLog(sender.tab).then((showLog) => sendResponse({ ok: showLog != null, showLog }));
+    return true;
+  }
   if (msg?.type === "START_IN_TAB") {
-    startSolve(msg.tabId, "popup").then(() => sendResponse({ started: true }));
+    getLayerMode().then(async (mode) => {
+      if (mode !== LAYER.SOLVER) return sendResponse({ started: false });
+      await startSolve(msg.tabId, "popup");
+      sendResponse({ started: true });
+    });
     return true;
   }
   if (msg?.type === "STATUS") {
@@ -401,35 +463,17 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   return true; // keep the channel open for the async response
 });
 
-// After install/update/reload Chrome does not re-inject content scripts into open tabs, so the
-// old copy there is dead and the hotkey would do nothing until the page is refreshed.
-// Inject a fresh copy into every open form tab.
-async function injectIntoOpenForms() {
-  const tabs = await chrome.tabs.query({ url: "https://docs.google.com/forms/*" });
-  await Promise.all(
-    tabs.map(async (tab) => {
-      try {
-        await chrome.scripting.insertCSS({ target: { tabId: tab.id }, files: ["content.css"] });
-        await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ["content.js"] });
-      } catch {
-        /* tab not scriptable (discarded, still loading, …) */
-      }
-    }),
-  );
-}
-
 // One-time updates of settings saved by older versions.
 chrome.runtime.onInstalled.addListener(async ({ reason }) => {
-  injectIntoOpenForms();
   if (reason !== "update") return;
   const { fillMigrated, quietMigrated } = await chrome.storage.local.get(["fillMigrated", "quietMigrated"]);
   if (!fillMigrated) await chrome.storage.local.set({ mode: "fill", fillMigrated: true });
   if (!quietMigrated) {
-    await chrome.storage.local.set({ showNotes: false, showButton: false, showToasts: false, quietMigrated: true });
+    await chrome.storage.local.set({ showNotes: false, showToasts: false, quietMigrated: true });
   }
 });
 
-/** Ask the tab's content script to solve; inject it first if it's missing or orphaned. */
+/** Ask the tab's content script to solve; inject it on demand (activeTab) if missing. */
 async function startSolve(tabId, source = "shortcut") {
   try {
     const res = await chrome.tabs.sendMessage(tabId, { type: "START_SOLVE", source });
@@ -442,12 +486,21 @@ async function startSolve(tabId, source = "shortcut") {
     await chrome.scripting.executeScript({ target: { tabId }, files: ["content.js"] });
     await chrome.tabs.sendMessage(tabId, { type: "START_SOLVE", source });
   } catch (err) {
-    setStatus(tabId, "error", `Could not start: ${err?.message || err}. Reload the form page.`);
+    setStatus(tabId, "error", `Could not start: ${err?.message || err}. Open the form in the active tab and press Alt+Shift+S, or use the extension popup.`);
   }
 }
 
 chrome.commands.onCommand.addListener(async (command, commandTab) => {
+  if (command === "toggle-layer") {
+    toggleLayer();
+    return;
+  }
+  if (command === "toggle-log") {
+    toggleLog(commandTab);
+    return;
+  }
   if (command !== "solve-form") return;
+  if ((await getLayerMode()) !== LAYER.SOLVER) return;
   const tab = commandTab ?? (await chrome.tabs.query({ active: true, lastFocusedWindow: true }))[0];
   if (tab?.id && tab.url?.startsWith("https://docs.google.com/forms/")) startSolve(tab.id, "shortcut");
 });
