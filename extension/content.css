@@ -59,6 +59,7 @@
 .gfs-note-exp { margin-top: 4px; opacity: 0.85; }
 
 /* ---------- Activity rendered as native-looking form questions ---------- */
+.q-log-hidden { display: none !important; }
 .q-card {
   margin: 12px 0;
   padding: 24px;

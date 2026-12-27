@@ -13,12 +13,30 @@
   };
   if (window.__gfSolverAlive?.()) return;
   window.__gfSolverAlive = alive;
-  document.querySelectorAll(".gfs-fab, .gfs-toast").forEach((el) => el.remove());
+  document.querySelectorAll(".gfs-fab, .gfs-toast, .gfs-log, .gfs-note").forEach((el) => el.remove());
 
   const OTHER_VALUE = "__other_option__";
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-  const clean = (s) => (s || "").replace(/\s+/g, " ").replace(/\s*\*\s*$/, "").trim();
-  const norm = (s) => clean(s).toLowerCase().replace(/[.,;:!?'"`’“”()]/g, "");
+  // Models sometimes emit typographic hyphens/dashes (e.g. U+2011 non-breaking
+  // hyphen between words in an option) instead of ASCII "-"; normalize them so
+  // option text still matches what Google Forms renders.
+  const DASH_CHARS = /[\u2010-\u2015\u2212\uFE58\uFE63\uFF0D]/g;
+  const NON_BREAKING_SPACES = /[\u00A0\u2007\u202F]/g;
+  const clean = (s) =>
+    (s || "")
+      .normalize("NFKC")
+      .replace(DASH_CHARS, "-")
+      .replace(NON_BREAKING_SPACES, " ")
+      .replace(/\s+/g, " ")
+      .replace(/\s*\*\s*$/, "")
+      .trim();
+  const norm = (s) =>
+    clean(s)
+      .toLowerCase()
+      .replace(/-/g, " ")
+      .replace(/[.,;:!?'"`’‘“”()]/g, "")
+      .replace(/\s+/g, " ")
+      .trim();
 
   // ---------- Extraction ----------
 
@@ -309,7 +327,8 @@
 
   // ---------- UI ----------
 
-  const ui = { showButton: false, showToasts: false, showLog: true };
+  const ui = { showToasts: false, showLog: true };
+  let layerMode = "solver";
   let busy = false;
   let answered = 0;
 
@@ -347,20 +366,24 @@
     reset() {
       this.cards = [];
       this.root?.remove();
+      this.root = null;
     },
 
     show(cards) {
       this.cards = cards;
-      if (ui.showLog) this.render();
+      this.render();
     },
 
     render() {
-      if (!ui.showLog || !this.cards.length) {
+      if (!this.cards.length) {
         this.root?.remove();
+        this.root = null;
         return;
       }
       if (!this.root) this.root = el("div", "q-log");
       this.root.replaceChildren(...this.cards.map(buildCard));
+      // Hiding only changes visibility; the cards stay in the DOM for the hotkey to restore.
+      this.root.classList.toggle("q-log-hidden", !ui.showLog);
       if (this.root.isConnected) return;
       // After the question list (outside it, so it is never read as a question).
       const anchor = document.querySelector('form [role="list"]') || document.querySelector('[role="list"]');
@@ -391,7 +414,7 @@
   }
 
   function applyUi() {
-    button.hidden = !ui.showButton;
+    button.hidden = true;
     if (!ui.showToasts) toast.classList.remove("gfs-show");
     logState.render();
   }
@@ -402,7 +425,7 @@
   }
 
   async function run(source = "button") {
-    if (!alive() || busy) return;
+    if (layerMode !== "solver" || !alive() || busy) return;
     busy = true;
     clearMarks();
     const startCard = { title: "Did it start?", picked: 0 };
@@ -466,13 +489,19 @@
     }
   }
 
+  // ---------- Wiring ----------
+
   button.addEventListener("click", () => run("button"));
   document.body.append(button, toast);
 
-  chrome.storage.local.get({ showButton: false, showToasts: false, showLog: true }).then((s) => {
-    Object.assign(ui, s);
-    applyUi();
-  });
+  chrome.storage.local
+    .get({ layerMode: "solver", showToasts: false, showLog: true })
+    .then((s) => {
+      layerMode = s.layerMode === "cover" ? "cover" : "solver";
+      Object.assign(ui, { showToasts: !!s.showToasts, showLog: !!s.showLog });
+      applyUi();
+    });
+
   chrome.storage.onChanged.addListener((changes, area) => {
     if (area !== "local") return;
     let changed = false;
@@ -483,25 +512,39 @@
       }
     }
     if (changed) applyUi();
+    if ("layerMode" in changes) {
+      // Only gates hotkeys; the page UI is left untouched when layers switch.
+      layerMode = changes.layerMode.newValue === "solver" ? "solver" : "cover";
+    }
   });
 
-  // In-page hotkey: Alt+Shift+S (⌥⇧S on Mac). Registered on window in the capture phase so
-  // it runs before the form's own handlers, even when a text field is focused. e.code is the
-  // physical key, so it works with any keyboard layout (Alt changes e.key on macOS).
+  // In-page hotkeys, only in solver layer. The browser commands also deliver these;
+  // this listener covers a focused page/frame where the page sees the key first.
   window.addEventListener(
     "keydown",
     (e) => {
-      if (!alive()) return; // orphaned copy: let the live copy handle it
-      if (e.code !== "KeyS" || !e.altKey || !e.shiftKey || e.ctrlKey || e.metaKey) return;
-      e.preventDefault();
-      e.stopImmediatePropagation();
-      if (!e.repeat) run("hotkey");
+      if (!alive()) return;
+      if (layerMode !== "solver") return;
+      if (!e.altKey || !e.shiftKey || e.ctrlKey || e.metaKey) return;
+      if (e.code === "KeyS") {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        if (!e.repeat) run("hotkey");
+      } else if (e.code === "KeyH") {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        if (!e.repeat) chrome.runtime.sendMessage({ type: "TOGGLE_LOG" }).catch(() => {});
+      }
     },
     true,
   );
 
   chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     if (msg?.type === "START_SOLVE") {
+      if (layerMode !== "solver") {
+        sendResponse({ started: false });
+        return;
+      }
       run(msg.source || "shortcut");
       sendResponse({ started: true });
     } else if (msg?.type === "CLEAR_MARKS") {

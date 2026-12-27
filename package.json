@@ -7,7 +7,7 @@
   "scripts": {
     "build": "esbuild src/background.js --bundle --format=esm --target=chrome120 --minify --outfile=extension/background.js",
     "watch": "npm run build -- --watch",
-    "test": "node tests/e2e.mjs extension"
+    "test": "node tests/e2e.mjs extension && node tests/layer-e2e.mjs extension"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.25.0",
